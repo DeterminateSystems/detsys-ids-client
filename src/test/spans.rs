@@ -145,31 +145,16 @@ async fn worker_spans_follow_their_senders() {
         .collect();
     assert_eq!(check_ins.len(), 1, "one check-in for identify");
 
-    // Work that the caller does not wait on is in a root that links to the caller.
-    let event = log.one("event");
-    assert_eq!(log.parent(event), None);
-    assert!(log.descends_from(log.one("handle_message_event"), event));
-    assert!(
-        log.follows(event)
-            .iter()
-            .any(|&sender| log.descends_from(sender, record_caller))
-    );
+    // Work that the caller does not wait on is not in the caller's trace,
+    // and it does not start a trace.
+    let event = log.one("handle_message_event");
+    assert!(!log.descends_from(event, record_caller));
+    assert!(log.descends_from(event, worker));
+    assert!(log.follows(event).is_empty());
 
-    // A batch is a root that links to the collator's work for each of its events.
+    // A batch is its own trace: it has the events of many callers.
     let batches = log.find("batch");
+    assert!(!batches.is_empty());
     assert!(batches.iter().all(|&batch| log.parent(batch).is_none()));
-    for handler in [
-        "handle_message_identify",
-        "handle_message_event",
-        "handle_message_flush_now",
-    ] {
-        let handler_span = log.one(handler);
-        assert!(
-            batches.iter().any(|&batch| log
-                .follows(batch)
-                .iter()
-                .any(|&span| log.descends_from(span, handler_span))),
-            "a batch links to the {handler} span"
-        );
-    }
+    assert!(batches.iter().all(|&batch| log.follows(batch).is_empty()));
 }

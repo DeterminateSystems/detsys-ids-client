@@ -297,7 +297,7 @@ impl Recorder {
             .ok()
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "trace", skip_all, fields(?key))]
     pub async fn set_fact(
         &self,
         key: impl Into<String> + std::fmt::Debug,
@@ -306,7 +306,7 @@ impl Recorder {
         if let Err(e) = self
             .outgoing
             .send((
-                Span::current(),
+                Span::none(),
                 RawSignal::Fact {
                     key: key.into(),
                     value,
@@ -318,7 +318,7 @@ impl Recorder {
         }
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all, fields(?event))]
     pub async fn record(
         &self,
         event: impl Into<String> + std::fmt::Debug,
@@ -327,7 +327,7 @@ impl Recorder {
         if let Err(e) = self
             .outgoing
             .send((
-                Span::current(),
+                Span::none(),
                 RawSignal::Event {
                     event_name: event.into(),
                     properties,
@@ -340,13 +340,13 @@ impl Recorder {
         }
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn identify(&self, new: DistinctId) {
         self.identify_with_properties(new, IdentifyProperties::default())
             .await;
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn identify_with_properties(&self, new: DistinctId, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
@@ -362,7 +362,7 @@ impl Recorder {
             .await;
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn set_person_properties(&self, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
@@ -380,7 +380,7 @@ impl Recorder {
             .await;
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all, fields(?group_name))]
     pub async fn add_group(
         &self,
         group_name: impl Into<String> + std::fmt::Debug,
@@ -406,7 +406,7 @@ impl Recorder {
             .await;
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn alias(&self, alias: impl Into<String> + std::fmt::Debug) {
         if let Err(e) = self
             .outgoing
@@ -455,11 +455,11 @@ impl Recorder {
             .await?)
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "trace", skip_all)]
     pub async fn flush_now(&self) {
         if let Err(e) = self
             .outgoing
-            .send((Span::current(), RawSignal::FlushNow))
+            .send((Span::none(), RawSignal::FlushNow))
             .await
         {
             tracing::error!(error = ?e, "Failed to enqueue a FlushNow message");
@@ -511,7 +511,7 @@ impl Recorder {
         if let Err(e) = self
             .outgoing
             .send((
-                Span::current(),
+                Span::none(),
                 RawSignal::UpdateFeatureConfiguration(config, feats),
             ))
             .instrument(tracing::debug_span!("forward feature facts"))

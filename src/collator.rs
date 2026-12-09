@@ -76,7 +76,7 @@ pub(crate) struct Collator<F: crate::system_snapshot::SystemSnapshotter, P: crat
     system_snapshotter: F,
     storage: P,
     incoming: Receiver<(Span, RawSignal)>,
-    outgoing: Sender<(Span, CollatedSignal)>,
+    outgoing: Sender<CollatedSignal>,
     session_id: String,
     anon_distinct_id: AnonymousDistinctId,
     distinct_id: Option<DistinctId>,
@@ -92,7 +92,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         system_snapshotter: F,
         storage: P,
         incoming: Receiver<(Span, RawSignal)>,
-        outgoing: Sender<(Span, CollatedSignal)>,
+        outgoing: Sender<CollatedSignal>,
         anonymous_distinct_id: Option<AnonymousDistinctId>,
         distinct_id: Option<DistinctId>,
         device_id: Option<DeviceId>,
@@ -173,8 +173,8 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
             .await
         {
             // When the sender waits for the work, do it in the sender's span.
-            // When the sender does not wait, do it in a new root span that links to the sender's span,
-            // so the sender's span does not stay open until the work is done.
+            // When the sender does not wait, the work has no span of its own:
+            // the sender's span is done before the work starts.
             match signal {
                 RawSignal::GetSessionProperties { tx } => {
                     self.handle_message_get_session_properties(tx)
@@ -182,26 +182,17 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
                         .await?;
                 }
                 RawSignal::Fact { key, value } => {
-                    let root = tracing::debug_span!(parent: None, "fact");
-                    root.follows_from(&span);
-                    root.in_scope(|| self.handle_message_fact(key, value));
+                    self.handle_message_fact(key, value);
                 }
                 RawSignal::UpdateFeatureConfiguration(checkin, featurefacts) => {
-                    let root = tracing::debug_span!(parent: None, "feature configuration");
-                    root.follows_from(&span);
                     self.handle_message_update_feature_configuration(checkin, featurefacts)
-                        .instrument(root)
                         .await;
                 }
                 RawSignal::Event {
                     event_name,
                     properties,
                 } => {
-                    let root = tracing::debug_span!(parent: None, "event");
-                    root.follows_from(&span);
-                    self.handle_message_event(event_name, properties)
-                        .instrument(root)
-                        .await?;
+                    self.handle_message_event(event_name, properties).await?;
                 }
                 RawSignal::Identify(new, properties) => {
                     self.handle_message_identify(new, properties)
@@ -228,15 +219,13 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
                     self.handle_message_reset().instrument(span).await?;
                 }
                 RawSignal::FlushNow => {
-                    let root = tracing::debug_span!(parent: None, "flush now");
-                    root.follows_from(&span);
-                    self.handle_message_flush_now().instrument(root).await?;
+                    self.handle_message_flush_now().await?;
                 }
             }
         }
 
         self.outgoing
-            .send((Span::current(), CollatedSignal::FlushNow))
+            .send(CollatedSignal::FlushNow)
             .instrument(tracing::trace_span!("final FlushNow"))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
@@ -244,7 +233,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         Ok(())
     }
 
-    #[tracing::instrument(skip_all, fields(event, properties))]
+    #[tracing::instrument(level = "trace", skip_all)]
     fn msg_to_event(
         &self,
         snapshot: crate::system_snapshot::SystemSnapshot,
@@ -322,12 +311,12 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "trace", skip_all)]
     fn handle_message_fact(&mut self, key: String, value: serde_json::Value) {
         self.facts.insert(key, value);
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "trace", skip_all)]
     async fn handle_message_update_feature_configuration(
         &mut self,
         checkin: Option<Checkin>,
@@ -340,7 +329,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         self.persist_storage().await;
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "trace", skip_all, fields(event_name))]
     async fn handle_message_event(
         &self,
         event_name: String,
@@ -348,9 +337,8 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
     ) -> Result<(), SnapshotError> {
         let snapshot = self.system_snapshotter.snapshot().await;
         self.outgoing
-            .send((
-                Span::current(),
-                CollatedSignal::Event(self.msg_to_event(snapshot, event_name, properties)),
+            .send(CollatedSignal::Event(
+                self.msg_to_event(snapshot, event_name, properties),
             ))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
@@ -358,7 +346,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     async fn handle_message_identify(
         &mut self,
         new: DistinctId,
@@ -378,21 +366,18 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         let snapshot = self.system_snapshotter.snapshot().await;
 
         self.outgoing
-            .send((
-                Span::current(),
-                CollatedSignal::Event(self.msg_to_event(
-                    snapshot,
-                    "$identify".to_string(),
-                    Some(properties.as_map()),
-                )),
-            ))
+            .send(CollatedSignal::Event(self.msg_to_event(
+                snapshot,
+                "$identify".to_string(),
+                Some(properties.as_map()),
+            )))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
 
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     async fn handle_message_set_person_properties(
         &mut self,
         properties: IdentifyProperties,
@@ -400,21 +385,18 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         let snapshot = self.system_snapshotter.snapshot().await;
 
         self.outgoing
-            .send((
-                Span::current(),
-                CollatedSignal::Event(self.msg_to_event(
-                    snapshot,
-                    "$set".to_string(),
-                    Some(properties.as_map()),
-                )),
-            ))
+            .send(CollatedSignal::Event(self.msg_to_event(
+                snapshot,
+                "$set".to_string(),
+                Some(properties.as_map()),
+            )))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
 
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all, fields(group_name))]
     async fn handle_message_add_group(
         &mut self,
         group_name: String,
@@ -427,7 +409,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "debug", skip_all)]
     async fn handle_message_alias(&self, alias: String) -> Result<(), SnapshotError> {
         let mut properties = Map::new();
 
@@ -436,14 +418,11 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         let snapshot = self.system_snapshotter.snapshot().await;
 
         self.outgoing
-            .send((
-                Span::current(),
-                CollatedSignal::Event(self.msg_to_event(
-                    snapshot,
-                    "$create_alias".to_string(),
-                    Some(properties),
-                )),
-            ))
+            .send(CollatedSignal::Event(self.msg_to_event(
+                snapshot,
+                "$create_alias".to_string(),
+                Some(properties),
+            )))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
 
@@ -461,10 +440,10 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         Ok(())
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(level = "trace", skip_all)]
     async fn handle_message_flush_now(&self) -> Result<(), SnapshotError> {
         self.outgoing
-            .send((Span::current(), CollatedSignal::FlushNow))
+            .send(CollatedSignal::FlushNow)
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
         Ok(())
