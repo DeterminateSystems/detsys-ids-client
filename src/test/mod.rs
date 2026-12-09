@@ -1,5 +1,6 @@
 mod basic;
 mod slow_transport;
+mod spans;
 mod timeout;
 
 use once_cell::sync::Lazy;
