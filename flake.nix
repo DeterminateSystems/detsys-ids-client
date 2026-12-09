@@ -78,6 +78,11 @@
               libiconv
               jq
 
+              # The `fips` feature builds AWS-LC's FIPS module from source.
+              cmake
+              go
+              perl
+
               # The release workflow runs release-plz, which runs cargo-semver-checks.
               cargo-semver-checks
               release-plz
