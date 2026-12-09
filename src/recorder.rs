@@ -127,7 +127,7 @@ impl Recorder {
 
         rec.auto_refresh_config = false;
 
-        let ret = f(self).await;
+        let ret = f(&rec).await;
 
         rec.auto_refresh_config = true;
         rec.trigger_configuration_refresh().await;
