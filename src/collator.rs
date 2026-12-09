@@ -76,7 +76,7 @@ pub(crate) struct Collator<F: crate::system_snapshot::SystemSnapshotter, P: crat
     system_snapshotter: F,
     storage: P,
     incoming: Receiver<(Span, RawSignal)>,
-    outgoing: Sender<CollatedSignal>,
+    outgoing: Sender<(Span, CollatedSignal)>,
     session_id: String,
     anon_distinct_id: AnonymousDistinctId,
     distinct_id: Option<DistinctId>,
@@ -92,7 +92,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         system_snapshotter: F,
         storage: P,
         incoming: Receiver<(Span, RawSignal)>,
-        outgoing: Sender<CollatedSignal>,
+        outgoing: Sender<(Span, CollatedSignal)>,
         anonymous_distinct_id: Option<AnonymousDistinctId>,
         distinct_id: Option<DistinctId>,
         device_id: Option<DeviceId>,
@@ -235,7 +235,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         }
 
         self.outgoing
-            .send(CollatedSignal::FlushNow)
+            .send((Span::current(), CollatedSignal::FlushNow))
             .instrument(tracing::trace_span!("final FlushNow"))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
@@ -347,8 +347,9 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
     ) -> Result<(), SnapshotError> {
         let snapshot = self.system_snapshotter.snapshot().await;
         self.outgoing
-            .send(CollatedSignal::Event(
-                self.msg_to_event(snapshot, event_name, properties),
+            .send((
+                Span::current(),
+                CollatedSignal::Event(self.msg_to_event(snapshot, event_name, properties)),
             ))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
@@ -376,11 +377,14 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         let snapshot = self.system_snapshotter.snapshot().await;
 
         self.outgoing
-            .send(CollatedSignal::Event(self.msg_to_event(
-                snapshot,
-                "$identify".to_string(),
-                Some(properties.as_map()),
-            )))
+            .send((
+                Span::current(),
+                CollatedSignal::Event(self.msg_to_event(
+                    snapshot,
+                    "$identify".to_string(),
+                    Some(properties.as_map()),
+                )),
+            ))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
 
@@ -395,11 +399,14 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         let snapshot = self.system_snapshotter.snapshot().await;
 
         self.outgoing
-            .send(CollatedSignal::Event(self.msg_to_event(
-                snapshot,
-                "$set".to_string(),
-                Some(properties.as_map()),
-            )))
+            .send((
+                Span::current(),
+                CollatedSignal::Event(self.msg_to_event(
+                    snapshot,
+                    "$set".to_string(),
+                    Some(properties.as_map()),
+                )),
+            ))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
 
@@ -428,11 +435,14 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         let snapshot = self.system_snapshotter.snapshot().await;
 
         self.outgoing
-            .send(CollatedSignal::Event(self.msg_to_event(
-                snapshot,
-                "$create_alias".to_string(),
-                Some(properties),
-            )))
+            .send((
+                Span::current(),
+                CollatedSignal::Event(self.msg_to_event(
+                    snapshot,
+                    "$create_alias".to_string(),
+                    Some(properties),
+                )),
+            ))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
 
@@ -453,7 +463,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
     #[tracing::instrument(skip(self))]
     async fn handle_message_flush_now(&self) -> Result<(), SnapshotError> {
         self.outgoing
-            .send(CollatedSignal::FlushNow)
+            .send((Span::current(), CollatedSignal::FlushNow))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
         Ok(())
