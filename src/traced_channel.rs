@@ -35,6 +35,13 @@ impl Origin {
             span.follows_from(sender);
         }
     }
+
+    /// The sender's span.
+    pub(crate) fn span(&self) -> &Span {
+        match self {
+            Origin::Parent(span) | Origin::Link(span) => span,
+        }
+    }
 }
 
 pub(crate) fn channel<T>(buffer: usize) -> (TracedSender<T>, TracedReceiver<T>) {
@@ -84,5 +91,13 @@ pub(crate) struct TracedReceiver<T>(mpsc::Receiver<(T, Origin)>);
 impl<T> TracedReceiver<T> {
     pub(crate) async fn recv(&mut self) -> Option<(T, Origin)> {
         self.0.recv().await
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }

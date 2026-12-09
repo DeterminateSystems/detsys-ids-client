@@ -1,4 +1,3 @@
-use tokio::sync::mpsc::channel;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
@@ -9,6 +8,7 @@ use crate::identity::AnonymousDistinctId;
 use crate::storage::Storage;
 use crate::submitter::Submitter;
 use crate::system_snapshot::SystemSnapshotter;
+use crate::traced_channel::channel;
 use crate::transport::Transport;
 use crate::{DeviceId, DistinctId, Groups, Map, Recorder};
 
@@ -48,8 +48,8 @@ impl Worker {
         // Recorder --> Configuration --\
         //          `----> Collator -------> Submitter
 
-        let (to_configuration_proxy, configuration_proxy_rx) = crate::traced_channel::channel(1000);
-        let (to_collator, collator_rx) = crate::traced_channel::channel(1000);
+        let (to_configuration_proxy, configuration_proxy_rx) = channel(1000);
+        let (to_collator, collator_rx) = channel(1000);
         let (to_submitter, submitter_rx) = channel(1000);
 
         let recorder = Recorder::new(to_collator.clone(), to_configuration_proxy);

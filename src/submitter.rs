@@ -1,6 +1,7 @@
-use tokio::sync::mpsc::Receiver;
+use tracing::Instrument;
 
 use crate::collator::{CollatedSignal, Event};
+use crate::traced_channel::TracedReceiver;
 
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct Batch<'a> {
@@ -10,17 +11,29 @@ pub(crate) struct Batch<'a> {
 
 pub(crate) struct Submitter<T: crate::transport::Transport> {
     transport: T,
-    incoming: Receiver<CollatedSignal>,
+    incoming: TracedReceiver<CollatedSignal>,
     events: Vec<Event>,
+
+    /// The span of the batch in `events`.
+    /// A batch has the events of many callers, so its span is a root that
+    /// links to the span of each event and flush request.
+    batch_span: Option<tracing::Span>,
 }
 
 impl<T: crate::transport::Transport> Submitter<T> {
-    pub(crate) fn new(transport: T, incoming: Receiver<CollatedSignal>) -> Self {
+    pub(crate) fn new(transport: T, incoming: TracedReceiver<CollatedSignal>) -> Self {
         Self {
             transport,
             incoming,
             events: vec![],
+            batch_span: None,
         }
+    }
+
+    fn batch_span(&mut self) -> &tracing::Span {
+        self.batch_span.get_or_insert_with(
+            || tracing::debug_span!(parent: None, "batch", events = tracing::field::Empty),
+        )
     }
 
     #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
@@ -38,10 +51,14 @@ impl<T: crate::transport::Transport> Submitter<T> {
                 }
                 incoming_message = self.incoming.recv() => {
                     match incoming_message {
-                        Some(CollatedSignal::Event(event)) => {
+                        Some((CollatedSignal::Event(event), origin)) => {
+                            self.batch_span().follows_from(origin.span());
                             self.events.push(*event);
                         }
-                        Some(CollatedSignal::FlushNow) => {
+                        Some((CollatedSignal::FlushNow, origin)) => {
+                            if !self.events.is_empty() {
+                                self.batch_span().follows_from(origin.span());
+                            }
                             self.try_flush().await;
                             interval.reset();
                         }
@@ -61,6 +78,12 @@ impl<T: crate::transport::Transport> Submitter<T> {
             return;
         }
 
+        // The span starts at the first event, so it includes the wait for the flush.
+        // A retry after a failure gets a new span.
+        let span = self.batch_span().clone();
+        self.batch_span = None;
+        span.record("events", self.events.len());
+
         let batch = Batch {
             sent_at: {
                 let now: chrono::DateTime<chrono::Utc> = std::time::SystemTime::now().into();
@@ -69,15 +92,15 @@ impl<T: crate::transport::Transport> Submitter<T> {
             batch: &self.events,
         };
 
-        tracing::trace!(?batch, "Submitting batch");
+        tracing::trace!(parent: &span, ?batch, "Submitting batch");
 
-        match self.transport.submit(batch).await {
+        match self.transport.submit(batch).instrument(span.clone()).await {
             Ok(_) => {
-                tracing::trace!("submitted events");
+                tracing::trace!(parent: &span, "submitted events");
                 self.events.truncate(0);
             }
             Err(e) => {
-                tracing::debug!(?e, "submission error");
+                tracing::debug!(parent: &span, ?e, "submission error");
             }
         }
     }
