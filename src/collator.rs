@@ -171,47 +171,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
             .instrument(tracing::trace_span!("waiting for RawSignal messages"))
             .await
         {
-            match signal {
-                RawSignal::GetSessionProperties { tx } => {
-                    self.handle_message_get_session_properties(tx).await?;
-                }
-                RawSignal::Fact { key, value } => {
-                    self.handle_message_fact(key, value);
-                }
-                RawSignal::UpdateFeatureConfiguration(checkin, featurefacts) => {
-                    self.handle_message_update_feature_configuration(checkin, featurefacts)
-                        .await;
-                }
-                RawSignal::Event {
-                    event_name,
-                    properties,
-                } => {
-                    self.handle_message_event(event_name, properties).await?;
-                }
-                RawSignal::Identify(new, properties) => {
-                    self.handle_message_identify(new, properties).await?;
-                }
-                RawSignal::SetPersonProperties(properties) => {
-                    self.handle_message_set_person_properties(properties)
-                        .await?;
-                }
-                RawSignal::AddGroup {
-                    group_name,
-                    group_member_id,
-                } => {
-                    self.handle_message_add_group(group_name, group_member_id)
-                        .await?;
-                }
-                RawSignal::Alias(alias) => {
-                    self.handle_message_alias(alias).await?;
-                }
-                RawSignal::Reset => {
-                    self.handle_message_reset().await?;
-                }
-                RawSignal::FlushNow => {
-                    self.handle_message_flush_now().await?;
-                }
-            }
+            self.handle_signal(signal).await?;
         }
 
         self.outgoing
@@ -219,6 +179,52 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
             .instrument(tracing::trace_span!("final FlushNow"))
             .await
             .map_err(|e| SnapshotError::Forward(format!("{e:?}")))?;
+
+        Ok(())
+    }
+
+    async fn handle_signal(&mut self, signal: RawSignal) -> Result<(), SnapshotError> {
+        match signal {
+            RawSignal::GetSessionProperties { tx } => {
+                self.handle_message_get_session_properties(tx).await?;
+            }
+            RawSignal::Fact { key, value } => {
+                self.handle_message_fact(key, value);
+            }
+            RawSignal::UpdateFeatureConfiguration(checkin, featurefacts) => {
+                self.handle_message_update_feature_configuration(checkin, featurefacts)
+                    .await;
+            }
+            RawSignal::Event {
+                event_name,
+                properties,
+            } => {
+                self.handle_message_event(event_name, properties).await?;
+            }
+            RawSignal::Identify(new, properties) => {
+                self.handle_message_identify(new, properties).await?;
+            }
+            RawSignal::SetPersonProperties(properties) => {
+                self.handle_message_set_person_properties(properties)
+                    .await?;
+            }
+            RawSignal::AddGroup {
+                group_name,
+                group_member_id,
+            } => {
+                self.handle_message_add_group(group_name, group_member_id)
+                    .await?;
+            }
+            RawSignal::Alias(alias) => {
+                self.handle_message_alias(alias).await?;
+            }
+            RawSignal::Reset => {
+                self.handle_message_reset().await?;
+            }
+            RawSignal::FlushNow => {
+                self.handle_message_flush_now().await?;
+            }
+        }
 
         Ok(())
     }
