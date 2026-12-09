@@ -36,7 +36,7 @@ impl<T: crate::transport::Transport> Submitter<T> {
         )
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
+    #[tracing::instrument(skip_all)]
     pub(crate) async fn execute(mut self) {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
 
@@ -72,7 +72,7 @@ impl<T: crate::transport::Transport> Submitter<T> {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
+    #[tracing::instrument(skip_all)]
     async fn try_flush(&mut self) {
         if self.events.is_empty() {
             return;

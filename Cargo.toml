@@ -8,9 +8,6 @@ description = "A client for install.determinate.systems."
 [features]
 default = []
 
-# See: https://github.com/tokio-rs/tracing/issues/3207
-tracing-instrument = []
-
 fips = ["rustls/fips"]
 
 [dependencies]

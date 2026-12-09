@@ -19,19 +19,16 @@ pub struct Worker {
 }
 
 impl Worker {
-    #[cfg_attr(
-        feature = "tracing-instrument",
-        tracing::instrument(skip(
-            anonymous_distinct_id,
-            distinct_id,
-            device_id,
-            facts,
-            groups,
-            system_snapshotter,
-            storage,
-            transport
-        ))
-    )]
+    #[tracing::instrument(skip(
+        anonymous_distinct_id,
+        distinct_id,
+        device_id,
+        facts,
+        groups,
+        system_snapshotter,
+        storage,
+        transport
+    ))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn new<F: SystemSnapshotter, P: Storage, T: Transport + Sync + 'static>(
         anonymous_distinct_id: Option<AnonymousDistinctId>,
@@ -92,7 +89,7 @@ impl Worker {
         (recorder, worker)
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn wait(self) {
         // Note these three tasks have to shut down in this order.
         //

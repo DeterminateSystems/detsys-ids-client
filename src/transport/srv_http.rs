@@ -26,7 +26,7 @@ pub(crate) struct SrvHttpTransport {
     reqwest: reqwest::Client,
 }
 impl SrvHttpTransport {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(err(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(err(level = tracing::Level::TRACE))]
     pub(crate) fn new(
         record: impl Into<String> + std::fmt::Debug,
         fallback: impl Into<Url> + std::fmt::Debug,
@@ -74,7 +74,7 @@ impl SrvHttpTransport {
 impl Transport for SrvHttpTransport {
     type Error = SrvHttpTransportError;
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn submit(&mut self, batch: Batch<'_>) -> Result<(), Self::Error> {
         let payload = serde_json::to_string(&batch)?;
         let reqwest = self.reqwest.clone();
@@ -102,7 +102,7 @@ impl Transport for SrvHttpTransport {
         Err(Self::Error::Response(Box::new(resp)))
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn checkin(
         &self,
         session_properties: Map,

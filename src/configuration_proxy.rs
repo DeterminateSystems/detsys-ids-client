@@ -108,7 +108,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
         };
     }
 
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip_all)]
     pub(crate) async fn execute_incoming_worker(
         &self,
         mut incoming: TracedReceiver<ConfigurationProxySignal>,

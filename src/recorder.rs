@@ -122,7 +122,7 @@ impl std::fmt::Debug for Recorder {
 }
 
 impl Recorder {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
+    #[tracing::instrument(skip_all)]
     pub(crate) fn new(
         snapshotter_tx: TracedSender<RawSignal>,
         to_configuration_proxy: TracedSender<ConfigurationProxySignal>,
@@ -306,7 +306,7 @@ impl Recorder {
             .ok()
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn set_fact(
         &self,
         key: impl Into<String> + std::fmt::Debug,
@@ -324,7 +324,7 @@ impl Recorder {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn record(
         &self,
         event: impl Into<String> + std::fmt::Debug,
@@ -343,13 +343,13 @@ impl Recorder {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn identify(&self, new: DistinctId) {
         self.identify_with_properties(new, IdentifyProperties::default())
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn identify_with_properties(&self, new: DistinctId, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
@@ -365,7 +365,7 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn set_person_properties(&self, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
@@ -383,7 +383,7 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn add_group(
         &self,
         group_name: impl Into<String> + std::fmt::Debug,
@@ -406,7 +406,7 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn alias(&self, alias: impl Into<String> + std::fmt::Debug) {
         if let Err(e) = self
             .outgoing
@@ -422,7 +422,7 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn reset(&self) {
         if let Err(e) = self
             .outgoing
@@ -438,7 +438,7 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self), ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip(self), ret(level = tracing::Level::TRACE))]
     async fn get_session_properties(&self) -> Result<Map, FullDuplexError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
 
@@ -455,14 +455,14 @@ impl Recorder {
             .await?)
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn flush_now(&self) {
         if let Err(e) = self.outgoing.send_linked(RawSignal::FlushNow).await {
             tracing::error!(error = ?e, "Failed to enqueue a FlushNow message");
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub(crate) async fn trigger_configuration_refresh(&self) {
         if !self.auto_refresh_config {
             tracing::trace!("Not refreshing configuration because it is paused");
