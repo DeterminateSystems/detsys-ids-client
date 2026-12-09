@@ -74,7 +74,10 @@ impl Worker {
             .bootstrap_checkin(collator.get_checkin().cloned())
             .await;
 
-        let span = tracing::debug_span!("spawned worker");
+        // The workers live as long as the process, so do not put them under
+        // the caller's span: it would stay open until the workers stop.
+        let span = tracing::debug_span!(parent: None, "spawned worker");
+        span.follows_from(tracing::Span::current());
 
         let collator_task = tokio::spawn(collator.execute().instrument(span.clone()));
         let configuration_task = tokio::spawn(configuration.execute().instrument(span.clone()));
