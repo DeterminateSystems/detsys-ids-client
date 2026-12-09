@@ -48,7 +48,7 @@ impl Worker {
         // Recorder --> Configuration --\
         //          `----> Collator -------> Submitter
 
-        let (to_configuration_proxy, configuration_proxy_rx) = channel(1000);
+        let (to_configuration_proxy, configuration_proxy_rx) = crate::traced_channel::channel(1000);
         let (to_collator, collator_rx) = crate::traced_channel::channel(1000);
         let (to_submitter, submitter_rx) = channel(1000);
 

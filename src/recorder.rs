@@ -1,4 +1,3 @@
-use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot::channel as oneshot;
 use tracing::Instrument;
 
@@ -103,7 +102,7 @@ pub enum RecorderError {
 pub struct Recorder {
     outgoing: TracedSender<RawSignal>,
     auto_refresh_config: bool,
-    to_configuration_proxy: Sender<ConfigurationProxySignal>,
+    to_configuration_proxy: TracedSender<ConfigurationProxySignal>,
 }
 
 impl Clone for Recorder {
@@ -126,7 +125,7 @@ impl Recorder {
     #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
     pub(crate) fn new(
         snapshotter_tx: TracedSender<RawSignal>,
-        to_configuration_proxy: Sender<ConfigurationProxySignal>,
+        to_configuration_proxy: TracedSender<ConfigurationProxySignal>,
     ) -> Self {
         Self {
             outgoing: snapshotter_tx,
