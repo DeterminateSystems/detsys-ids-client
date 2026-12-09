@@ -198,8 +198,9 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
                     refresh_interval.reset();
                 }
                 _ = refresh_interval.tick() => {
-                    tracing::debug!("Checking in after the refresh interval ticked");
-                    if let Err(e) = self.check_in_now().await {
+                    let span = tracing::debug_span!(parent: None, "periodic check-in");
+                    tracing::debug!(parent: &span, "Checking in after the refresh interval ticked");
+                    if let Err(e) = self.check_in_now().instrument(span).await {
                         tracing::debug!(%e, "Failure processing a refresh tick");
                     }
                 }
