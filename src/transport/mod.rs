@@ -54,7 +54,7 @@ impl Transports {
         Transports::None
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(err(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(err(level = tracing::Level::TRACE))]
     pub(crate) async fn try_new(
         opt_value: Option<String>,
         timeout: Duration,
@@ -104,7 +104,7 @@ impl Transports {
 impl Transport for Transports {
     type Error = TransportsError;
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn checkin(
         &self,
         session_properties: Map,
@@ -120,7 +120,7 @@ impl Transport for Transports {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn submit(&mut self, batch: Batch<'_>) -> Result<(), Self::Error> {
         match self {
             Self::None => Ok(()),

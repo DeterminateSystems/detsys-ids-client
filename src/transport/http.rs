@@ -12,7 +12,7 @@ pub(crate) struct ReqwestTransport {
     client: reqwest::Client,
 }
 impl ReqwestTransport {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(err))]
+    #[tracing::instrument(err)]
     pub(crate) fn new(
         host: Url,
         timeout: std::time::Duration,
@@ -40,7 +40,7 @@ impl ReqwestTransport {
 impl Transport for ReqwestTransport {
     type Error = ReqwestTransportError;
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn submit(&mut self, batch: Batch<'_>) -> Result<(), Self::Error> {
         let mut url = self.host.clone();
         url.set_path("/events/batch");
@@ -60,7 +60,7 @@ impl Transport for ReqwestTransport {
         Err(Self::Error::Response(Box::new(resp)))
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn checkin(
         &self,
         session_properties: Map,
