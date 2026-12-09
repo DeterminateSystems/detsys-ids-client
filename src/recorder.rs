@@ -85,7 +85,7 @@ pub enum RecorderError {
 pub struct Recorder {
     outgoing: Sender<(Span, RawSignal)>,
     auto_refresh_config: bool,
-    to_configuration_proxy: Sender<ConfigurationProxySignal>,
+    to_configuration_proxy: Sender<(Span, ConfigurationProxySignal)>,
 }
 
 impl Clone for Recorder {
@@ -108,7 +108,7 @@ impl Recorder {
     #[tracing::instrument(skip_all)]
     pub(crate) fn new(
         snapshotter_tx: Sender<(Span, RawSignal)>,
-        to_configuration_proxy: Sender<ConfigurationProxySignal>,
+        to_configuration_proxy: Sender<(Span, ConfigurationProxySignal)>,
     ) -> Self {
         Self {
             outgoing: snapshotter_tx,
@@ -199,7 +199,10 @@ impl Recorder {
         let subscription = self.subscribe_to_feature_changes().await;
 
         self.to_configuration_proxy
-            .send(ConfigurationProxySignal::QueryIfCheckedIn(tx))
+            .send((
+                Span::current(),
+                ConfigurationProxySignal::QueryIfCheckedIn(tx),
+            ))
             .instrument(tracing::trace_span!(
                 "requesting check in status from the configuration proxy"
             ))
@@ -233,7 +236,10 @@ impl Recorder {
         let (tx, rx) = oneshot();
 
         self.to_configuration_proxy
-            .send(ConfigurationProxySignal::GetFeature(key.clone(), tx))
+            .send((
+                Span::current(),
+                ConfigurationProxySignal::GetFeature(key.clone(), tx),
+            ))
             .instrument(tracing::trace_span!(
                 "requesting feature from the configuration proxy"
             ))
@@ -274,7 +280,7 @@ impl Recorder {
         let (tx, rx) = oneshot();
 
         self.to_configuration_proxy
-            .send(ConfigurationProxySignal::Subscribe(tx))
+            .send((Span::current(), ConfigurationProxySignal::Subscribe(tx)))
             .instrument(tracing::debug_span!("subscribe to feature changes"))
             .await
             .inspect_err(|e| {
@@ -478,7 +484,10 @@ impl Recorder {
 
         if let Err(e) = self
             .to_configuration_proxy
-            .send(ConfigurationProxySignal::CheckInNow(session_properties, tx))
+            .send((
+                Span::current(),
+                ConfigurationProxySignal::CheckInNow(session_properties, tx),
+            ))
             .instrument(tracing::debug_span!("request immediate check-in"))
             .await
         {

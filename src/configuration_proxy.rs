@@ -33,7 +33,7 @@ pub enum CheckinStatus {
     NotYet,
 }
 
-type CheckInPropsWithReply = (Map, OneshotSender<(Option<Checkin>, FeatureFacts)>);
+type CheckInPropsWithReply = (Span, Map, OneshotSender<(Option<Checkin>, FeatureFacts)>);
 
 #[derive(Error, Debug)]
 pub(crate) enum ConfigurationProxyError {
@@ -53,7 +53,7 @@ pub(crate) enum ConfigurationProxyError {
 pub(crate) struct ConfigurationProxy<T: crate::transport::Transport> {
     checkin: RwLock<Option<Checkin>>,
     transport: T,
-    incoming: Option<mpsc::Receiver<ConfigurationProxySignal>>,
+    incoming: Option<mpsc::Receiver<(Span, ConfigurationProxySignal)>>,
     collator: mpsc::Sender<(Span, RawSignal)>,
     change_notifier: broadcast::Sender<()>,
 }
@@ -61,7 +61,7 @@ pub(crate) struct ConfigurationProxy<T: crate::transport::Transport> {
 impl<T: crate::transport::Transport> ConfigurationProxy<T> {
     pub(crate) fn new(
         transport: T,
-        incoming: mpsc::Receiver<ConfigurationProxySignal>,
+        incoming: mpsc::Receiver<(Span, ConfigurationProxySignal)>,
         collator: mpsc::Sender<(Span, RawSignal)>,
     ) -> Self {
         Self {
@@ -98,12 +98,12 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
     #[tracing::instrument(skip_all)]
     pub(crate) async fn execute_incoming_worker(
         &self,
-        mut incoming: mpsc::Receiver<ConfigurationProxySignal>,
+        mut incoming: mpsc::Receiver<(Span, ConfigurationProxySignal)>,
         checkin_trigger: mpsc::Sender<CheckInPropsWithReply>,
     ) -> () {
         loop {
             let event = incoming.recv().await;
-            let Some(event) = event else {
+            let Some((span, event)) = event else {
                 tracing::debug!("Configuration proxy clients hung up, shutting down");
 
                 return;
@@ -111,22 +111,33 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
 
             match event {
                 ConfigurationProxySignal::QueryIfCheckedIn(reply) => {
-                    if let Err(e) = self.handle_message_query_if_checked_in(reply).await {
+                    if let Err(e) = self
+                        .handle_message_query_if_checked_in(reply)
+                        .instrument(span)
+                        .await
+                    {
                         tracing::debug!(%e, "Failure while handling a QueryIfCheckedIn message");
                     }
                 }
                 ConfigurationProxySignal::GetFeature(name, reply) => {
-                    if let Err(e) = self.handle_message_get_feature(name, reply).await {
+                    if let Err(e) = self
+                        .handle_message_get_feature(name, reply)
+                        .instrument(span)
+                        .await
+                    {
                         tracing::debug!(%e, "Failure while handling a GetFeature message");
                     }
                 }
                 ConfigurationProxySignal::CheckInNow(session_properties, reply) => {
-                    if let Err(e) = checkin_trigger.send((session_properties, reply)).await {
+                    if let Err(e) = checkin_trigger
+                        .send((span, session_properties, reply))
+                        .await
+                    {
                         tracing::debug!(%e, "Failure while handling a CheckInNow message");
                     }
                 }
                 ConfigurationProxySignal::Subscribe(reply) => {
-                    if let Err(e) = self.handle_message_subscribe(reply).await {
+                    if let Err(e) = self.handle_message_subscribe(reply).instrument(span).await {
                         tracing::debug!(%e, "Failure while handling a Subscribe message");
                     }
                 }
@@ -146,13 +157,13 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
             tokio::select! {
                 biased;
                 event = checkin_rx.recv() => {
-                    let Some((session_properties, reply)) = event else {
+                    let Some((span, session_properties, reply)) = event else {
                         tracing::debug!("Incoming worker hung up, shutting down");
 
                         return;
                     };
 
-                    if let Err(e) = self.handle_message_check_in_now(session_properties, reply).await {
+                    if let Err(e) = self.handle_message_check_in_now(session_properties, reply).instrument(span).await {
                         tracing::debug!(%e, "Failure while handling a CheckInNow message");
                     }
                     refresh_interval.reset();
@@ -167,6 +178,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
         }
     }
 
+    #[tracing::instrument(skip_all)]
     async fn handle_message_query_if_checked_in(
         &self,
         reply: OneshotSender<CheckinStatus>,
@@ -186,6 +198,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
         Ok(())
     }
 
+    #[tracing::instrument(skip(self, reply))]
     async fn handle_message_get_feature(
         &self,
         name: String,
@@ -235,6 +248,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
         Ok(())
     }
 
+    #[tracing::instrument(skip_all)]
     async fn handle_message_check_in_now(
         &self,
         session_properties: Map,
@@ -278,6 +292,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
         Ok(())
     }
 
+    #[tracing::instrument(skip_all)]
     async fn handle_message_subscribe(
         &self,
         reply: OneshotSender<broadcast::Receiver<()>>,
