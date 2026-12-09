@@ -1,5 +1,5 @@
 use thiserror::Error;
-use tokio::sync::mpsc::{Receiver, Sender};
+use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot::Sender as OneshotSender;
 use tracing::Instrument;
 
@@ -7,6 +7,7 @@ use crate::checkin::Checkin;
 use crate::ds_correlation::Correlation;
 use crate::identity::{AnonymousDistinctId, DeviceId, DistinctId};
 use crate::recorder::{IdentifyProperties, RawSignal};
+use crate::traced_channel::TracedReceiver;
 use crate::{Groups, Map};
 
 #[derive(serde::Serialize, Debug)]
@@ -75,7 +76,7 @@ pub(crate) struct Collator<F: crate::system_snapshot::SystemSnapshotter, P: crat
 {
     system_snapshotter: F,
     storage: P,
-    incoming: Receiver<RawSignal>,
+    incoming: TracedReceiver<RawSignal>,
     outgoing: Sender<CollatedSignal>,
     session_id: String,
     anon_distinct_id: AnonymousDistinctId,
@@ -91,7 +92,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
     pub(crate) async fn new(
         system_snapshotter: F,
         storage: P,
-        incoming: Receiver<RawSignal>,
+        incoming: TracedReceiver<RawSignal>,
         outgoing: Sender<CollatedSignal>,
         anonymous_distinct_id: Option<AnonymousDistinctId>,
         distinct_id: Option<DistinctId>,
@@ -165,13 +166,17 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
 
     #[tracing::instrument(skip(self))]
     pub(crate) async fn execute(mut self) -> Result<(), SnapshotError> {
-        while let Some(signal) = self
+        while let Some((signal, origin)) = self
             .incoming
             .recv()
             .instrument(tracing::trace_span!("waiting for RawSignal messages"))
             .await
         {
-            self.handle_signal(signal).await?;
+            let span =
+                tracing::debug_span!(parent: origin.parent(), "collator", signal = signal.name());
+            origin.link(&span);
+
+            self.handle_signal(signal).instrument(span).await?;
         }
 
         self.outgoing

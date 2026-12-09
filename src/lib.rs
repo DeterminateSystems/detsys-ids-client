@@ -10,6 +10,7 @@ mod recorder;
 pub mod storage;
 mod submitter;
 pub mod system_snapshot;
+mod traced_channel;
 pub mod transport;
 mod worker;
 

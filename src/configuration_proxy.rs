@@ -10,6 +10,7 @@ use tracing::Instrument;
 
 use crate::checkin::CheckinDiff;
 use crate::recorder::RawSignal;
+use crate::traced_channel::TracedSender;
 use crate::{
     Map,
     checkin::{Checkin, Feature},
@@ -54,7 +55,7 @@ pub(crate) struct ConfigurationProxy<T: crate::transport::Transport> {
     checkin: RwLock<Option<Checkin>>,
     transport: T,
     incoming: Option<mpsc::Receiver<ConfigurationProxySignal>>,
-    collator: mpsc::Sender<crate::recorder::RawSignal>,
+    collator: TracedSender<RawSignal>,
     change_notifier: broadcast::Sender<()>,
 }
 
@@ -62,7 +63,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
     pub(crate) fn new(
         transport: T,
         incoming: mpsc::Receiver<ConfigurationProxySignal>,
-        collator: mpsc::Sender<crate::recorder::RawSignal>,
+        collator: TracedSender<RawSignal>,
     ) -> Self {
         Self {
             checkin: None.into(),

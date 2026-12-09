@@ -6,6 +6,7 @@ use crate::checkin::{Checkin, Feature};
 use crate::collator::FeatureFacts;
 use crate::configuration_proxy::{CheckinStatus, ConfigurationProxySignal};
 use crate::identity::DistinctId;
+use crate::traced_channel::TracedSender;
 use crate::{Map, PersonProperties};
 
 #[derive(Debug)]
@@ -31,6 +32,23 @@ pub(crate) enum RawSignal {
     },
     Alias(String),
     Reset,
+}
+
+impl RawSignal {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            RawSignal::Fact { .. } => "Fact",
+            RawSignal::UpdateFeatureConfiguration(..) => "UpdateFeatureConfiguration",
+            RawSignal::Event { .. } => "Event",
+            RawSignal::GetSessionProperties { .. } => "GetSessionProperties",
+            RawSignal::FlushNow => "FlushNow",
+            RawSignal::Identify(..) => "Identify",
+            RawSignal::SetPersonProperties(..) => "SetPersonProperties",
+            RawSignal::AddGroup { .. } => "AddGroup",
+            RawSignal::Alias(..) => "Alias",
+            RawSignal::Reset => "Reset",
+        }
+    }
 }
 
 #[derive(Default, Debug, serde::Serialize)]
@@ -83,7 +101,7 @@ pub enum RecorderError {
 }
 
 pub struct Recorder {
-    outgoing: Sender<RawSignal>,
+    outgoing: TracedSender<RawSignal>,
     auto_refresh_config: bool,
     to_configuration_proxy: Sender<ConfigurationProxySignal>,
 }
@@ -107,7 +125,7 @@ impl std::fmt::Debug for Recorder {
 impl Recorder {
     #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
     pub(crate) fn new(
-        snapshotter_tx: Sender<RawSignal>,
+        snapshotter_tx: TracedSender<RawSignal>,
         to_configuration_proxy: Sender<ConfigurationProxySignal>,
     ) -> Self {
         Self {
@@ -297,7 +315,7 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Fact {
+            .send_linked(RawSignal::Fact {
                 key: key.into(),
                 value,
             })
@@ -315,7 +333,7 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Event {
+            .send_linked(RawSignal::Event {
                 event_name: event.into(),
                 properties,
             })
@@ -440,7 +458,7 @@ impl Recorder {
 
     #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
     pub async fn flush_now(&self) {
-        if let Err(e) = self.outgoing.send(RawSignal::FlushNow).await {
+        if let Err(e) = self.outgoing.send_linked(RawSignal::FlushNow).await {
             tracing::error!(error = ?e, "Failed to enqueue a FlushNow message");
         }
     }
@@ -486,7 +504,7 @@ impl Recorder {
 
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::UpdateFeatureConfiguration(config, feats))
+            .send_linked(RawSignal::UpdateFeatureConfiguration(config, feats))
             .instrument(tracing::debug_span!("forward feature facts"))
             .await
         {
