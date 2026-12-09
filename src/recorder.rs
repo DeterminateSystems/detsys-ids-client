@@ -190,6 +190,7 @@ impl Recorder {
         self.get_feature::<T>(ptr).await
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::DEBUG))]
     pub async fn wait_for_checkin(
         &self,
         duration: Option<std::time::Duration>,
@@ -274,6 +275,7 @@ impl Recorder {
         Some(Feature { variant, payload })
     }
 
+    #[tracing::instrument(skip(self))]
     pub async fn subscribe_to_feature_changes(
         &self,
     ) -> Option<tokio::sync::broadcast::Receiver<()>> {
