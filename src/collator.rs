@@ -175,7 +175,12 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
                 tracing::debug_span!(parent: origin.parent(), "collator", signal = signal.name());
             origin.link(&span);
 
-            self.handle_signal(signal).instrument(span).await?;
+            self.handle_signal(signal)
+                .instrument(span)
+                .await
+                .inspect_err(|e| {
+                    tracing::debug!(%e, "Collator is stopping: handling a signal failed");
+                })?;
         }
 
         self.outgoing

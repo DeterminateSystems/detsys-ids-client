@@ -104,12 +104,24 @@ impl Worker {
         // I'm liking keeping these shut down in this explicit order so we
         // don't accidentally create a more complicated situation where these
         // tasks will (sometimes) never shut down.
-        if let Err(e) = self.configuration_task.await {
-            tracing::trace!(%e, "IDS Transport configuration task ended with an error");
+        match self.configuration_task.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                tracing::debug!(%e, "IDS Transport configuration task failed");
+            }
+            Err(e) => {
+                tracing::trace!(%e, "IDS Transport configuration task ended with an error");
+            }
         }
 
-        if let Err(e) = self.collator_task.await {
-            tracing::trace!(%e, "IDS Transport event system_snapshotter ended with an error");
+        match self.collator_task.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                tracing::debug!(%e, "IDS Transport event collator failed");
+            }
+            Err(e) => {
+                tracing::trace!(%e, "IDS Transport event system_snapshotter ended with an error");
+            }
         }
 
         if let Err(e) = self.submitter_task.await {
