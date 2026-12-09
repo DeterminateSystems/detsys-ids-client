@@ -1,4 +1,5 @@
 use reqwest::Certificate;
+use tracing::Instrument;
 use url::Url;
 
 use crate::{Map, submitter::Batch};
@@ -12,7 +13,7 @@ pub(crate) struct ReqwestTransport {
     client: reqwest::Client,
 }
 impl ReqwestTransport {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(err))]
+    #[tracing::instrument(err)]
     pub(crate) fn new(
         host: Url,
         timeout: std::time::Duration,
@@ -40,10 +41,16 @@ impl ReqwestTransport {
 impl Transport for ReqwestTransport {
     type Error = ReqwestTransportError;
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn submit(&mut self, batch: Batch<'_>) -> Result<(), Self::Error> {
         let mut url = self.host.clone();
         url.set_path("/events/batch");
+
+        let span = tracing::debug_span!(
+            "submission",
+            url.full = %url,
+            http.response.status_code = tracing::field::Empty,
+        );
 
         let resp = self
             .client
@@ -51,7 +58,10 @@ impl Transport for ReqwestTransport {
             .timeout(self.timeout)
             .json(&batch)
             .send()
+            .instrument(span.clone())
             .await?;
+
+        span.record("http.response.status_code", resp.status().as_u16());
 
         if resp.status().is_success() {
             return Ok(());
@@ -60,7 +70,7 @@ impl Transport for ReqwestTransport {
         Err(Self::Error::Response(Box::new(resp)))
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn checkin(
         &self,
         session_properties: Map,
@@ -68,16 +78,26 @@ impl Transport for ReqwestTransport {
         let mut url = self.host.clone();
         url.set_path("/check-in");
 
+        let span = tracing::debug_span!(
+            "check-in",
+            url.full = %url,
+            http.response.status_code = tracing::field::Empty,
+        );
+
         let res = self
             .client
             .post(url.clone())
             .json(&session_properties)
             .timeout(self.timeout)
             .send()
+            .instrument(span.clone())
             .await;
 
         match res {
-            Ok(resp) => Ok(resp.json().await?),
+            Ok(resp) => {
+                span.record("http.response.status_code", resp.status().as_u16());
+                Ok(resp.json().instrument(span).await?)
+            }
             Err(err) => {
                 tracing::debug!("Failed to check in with `{url}`, continuing");
                 Err(err)?

@@ -18,7 +18,7 @@ pub(crate) struct FileTransport {
     output_handle: Arc<Mutex<BufWriter<File>>>,
 }
 impl FileTransport {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(err))]
+    #[tracing::instrument(err)]
     pub(crate) async fn new(
         output_path: impl Into<PathBuf> + std::fmt::Debug,
         checkin_path: Option<impl Into<PathBuf> + std::fmt::Debug>,
@@ -53,7 +53,7 @@ impl FileTransport {
 impl Transport for FileTransport {
     type Error = FileTransportError;
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
+    #[tracing::instrument(skip_all)]
     async fn submit(&mut self, batch: Batch<'_>) -> Result<(), Self::Error> {
         let mut handle = self.output_handle.lock().await;
 
@@ -73,7 +73,7 @@ impl Transport for FileTransport {
         Ok(())
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn checkin(
         &self,
         _session_properties: Map,

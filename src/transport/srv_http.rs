@@ -26,7 +26,7 @@ pub(crate) struct SrvHttpTransport {
     reqwest: reqwest::Client,
 }
 impl SrvHttpTransport {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(err(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(err(level = tracing::Level::TRACE))]
     pub(crate) fn new(
         record: impl Into<String> + std::fmt::Debug,
         fallback: impl Into<Url> + std::fmt::Debug,
@@ -74,7 +74,7 @@ impl SrvHttpTransport {
 impl Transport for SrvHttpTransport {
     type Error = SrvHttpTransportError;
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn submit(&mut self, batch: Batch<'_>) -> Result<(), Self::Error> {
         let payload = serde_json::to_string(&batch)?;
         let reqwest = self.reqwest.clone();
@@ -89,7 +89,7 @@ impl Transport for SrvHttpTransport {
 
                 url.set_path("/events/batch");
 
-                let span = tracing::debug_span!("submission", %url);
+                let span = tracing::debug_span!("submission", url.full = %url);
 
                 perform_request(reqwest, url, payload, server_opts).instrument(span)
             })
@@ -102,7 +102,7 @@ impl Transport for SrvHttpTransport {
         Err(Self::Error::Response(Box::new(resp)))
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all, ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip_all, ret(level = tracing::Level::TRACE))]
     async fn checkin(
         &self,
         session_properties: Map,
@@ -120,7 +120,7 @@ impl Transport for SrvHttpTransport {
 
                 url.set_path("check-in");
 
-                let span = tracing::trace_span!("check-in attempt", %url);
+                let span = tracing::debug_span!("check-in attempt", url.full = %url);
 
                 perform_request(reqwest, url, payload, server_opts).instrument(span)
             })
@@ -148,7 +148,11 @@ async fn perform_request(
     let algos = server_opts.read().await.compression_algorithms.into_iter();
 
     for compression_algo in algos {
-        let span = tracing::debug_span!("requesting", ?compression_algo);
+        let span = tracing::debug_span!(
+            "requesting",
+            ?compression_algo,
+            http.response.status_code = tracing::field::Empty,
+        );
 
         let mut req = reqwest
             .post(url.clone())
@@ -163,7 +167,12 @@ async fn perform_request(
         }
 
         tracing::trace!(parent: &span, "Requesting");
-        match req.send().instrument(span.clone()).await {
+        let res = req.send().instrument(span.clone()).await;
+        if let Ok(resp) = &res {
+            span.record("http.response.status_code", resp.status().as_u16());
+        }
+
+        match res {
             Ok(resp) if resp.status() == http::StatusCode::UNSUPPORTED_MEDIA_TYPE => {
                 tracing::debug!(
                     ?compression_algo,

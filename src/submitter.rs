@@ -1,4 +1,5 @@
 use tokio::sync::mpsc::Receiver;
+use tracing::Instrument;
 
 use crate::collator::{CollatedSignal, Event};
 
@@ -23,7 +24,7 @@ impl<T: crate::transport::Transport> Submitter<T> {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
+    #[tracing::instrument(skip_all)]
     pub(crate) async fn execute(mut self) {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
 
@@ -55,11 +56,14 @@ impl<T: crate::transport::Transport> Submitter<T> {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
     async fn try_flush(&mut self) {
         if self.events.is_empty() {
             return;
         }
+
+        // A batch has the events of many callers, and no caller waits for it,
+        // so it is its own trace.
+        let span = tracing::debug_span!(parent: None, "batch", events = self.events.len());
 
         let batch = Batch {
             sent_at: {
@@ -69,15 +73,16 @@ impl<T: crate::transport::Transport> Submitter<T> {
             batch: &self.events,
         };
 
-        tracing::trace!(?batch, "Submitting batch");
+        tracing::trace!(parent: &span, ?batch, "Submitting batch");
 
-        match self.transport.submit(batch).await {
+        match self.transport.submit(batch).instrument(span.clone()).await {
             Ok(_) => {
-                tracing::trace!("submitted events");
+                tracing::trace!(parent: &span, "submitted events");
                 self.events.truncate(0);
             }
             Err(e) => {
-                tracing::debug!(?e, "submission error");
+                // The events stay for a retry, in a new batch.
+                tracing::debug!(parent: &span, ?e, "submission error");
             }
         }
     }

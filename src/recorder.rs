@@ -1,6 +1,6 @@
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot::channel as oneshot;
-use tracing::Instrument;
+use tracing::{Instrument, Span};
 
 use crate::checkin::{Checkin, Feature};
 use crate::collator::FeatureFacts;
@@ -83,9 +83,9 @@ pub enum RecorderError {
 }
 
 pub struct Recorder {
-    outgoing: Sender<RawSignal>,
+    outgoing: Sender<(Span, RawSignal)>,
     auto_refresh_config: bool,
-    to_configuration_proxy: Sender<ConfigurationProxySignal>,
+    to_configuration_proxy: Sender<(Span, ConfigurationProxySignal)>,
 }
 
 impl Clone for Recorder {
@@ -105,10 +105,10 @@ impl std::fmt::Debug for Recorder {
 }
 
 impl Recorder {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip_all))]
+    #[tracing::instrument(skip_all)]
     pub(crate) fn new(
-        snapshotter_tx: Sender<RawSignal>,
-        to_configuration_proxy: Sender<ConfigurationProxySignal>,
+        snapshotter_tx: Sender<(Span, RawSignal)>,
+        to_configuration_proxy: Sender<(Span, ConfigurationProxySignal)>,
     ) -> Self {
         Self {
             outgoing: snapshotter_tx,
@@ -190,6 +190,7 @@ impl Recorder {
         self.get_feature::<T>(ptr).await
     }
 
+    #[tracing::instrument(skip(self), err(level = tracing::Level::DEBUG))]
     pub async fn wait_for_checkin(
         &self,
         duration: Option<std::time::Duration>,
@@ -199,7 +200,10 @@ impl Recorder {
         let subscription = self.subscribe_to_feature_changes().await;
 
         self.to_configuration_proxy
-            .send(ConfigurationProxySignal::QueryIfCheckedIn(tx))
+            .send((
+                Span::current(),
+                ConfigurationProxySignal::QueryIfCheckedIn(tx),
+            ))
             .instrument(tracing::trace_span!(
                 "requesting check in status from the configuration proxy"
             ))
@@ -233,7 +237,10 @@ impl Recorder {
         let (tx, rx) = oneshot();
 
         self.to_configuration_proxy
-            .send(ConfigurationProxySignal::GetFeature(key.clone(), tx))
+            .send((
+                Span::current(),
+                ConfigurationProxySignal::GetFeature(key.clone(), tx),
+            ))
             .instrument(tracing::trace_span!(
                 "requesting feature from the configuration proxy"
             ))
@@ -268,13 +275,14 @@ impl Recorder {
         Some(Feature { variant, payload })
     }
 
+    #[tracing::instrument(skip(self))]
     pub async fn subscribe_to_feature_changes(
         &self,
     ) -> Option<tokio::sync::broadcast::Receiver<()>> {
         let (tx, rx) = oneshot();
 
         self.to_configuration_proxy
-            .send(ConfigurationProxySignal::Subscribe(tx))
+            .send((Span::current(), ConfigurationProxySignal::Subscribe(tx)))
             .instrument(tracing::debug_span!("subscribe to feature changes"))
             .await
             .inspect_err(|e| {
@@ -289,7 +297,7 @@ impl Recorder {
             .ok()
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "trace", skip_all, fields(?key))]
     pub async fn set_fact(
         &self,
         key: impl Into<String> + std::fmt::Debug,
@@ -297,17 +305,20 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Fact {
-                key: key.into(),
-                value,
-            })
+            .send((
+                Span::none(),
+                RawSignal::Fact {
+                    key: key.into(),
+                    value,
+                },
+            ))
             .await
         {
             tracing::error!(error = ?e, "Failed to enqueue a fact");
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "debug", skip_all, fields(?event))]
     pub async fn record(
         &self,
         event: impl Into<String> + std::fmt::Debug,
@@ -315,10 +326,13 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Event {
-                event_name: event.into(),
-                properties,
-            })
+            .send((
+                Span::none(),
+                RawSignal::Event {
+                    event_name: event.into(),
+                    properties,
+                },
+            ))
             .instrument(tracing::trace_span!("recording the event"))
             .await
         {
@@ -326,17 +340,17 @@ impl Recorder {
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn identify(&self, new: DistinctId) {
         self.identify_with_properties(new, IdentifyProperties::default())
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn identify_with_properties(&self, new: DistinctId, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Identify(new, properties))
+            .send((Span::current(), RawSignal::Identify(new, properties)))
             .instrument(tracing::trace_span!("sending the Identify message"))
             .await
         {
@@ -348,11 +362,11 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn set_person_properties(&self, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::SetPersonProperties(properties))
+            .send((Span::current(), RawSignal::SetPersonProperties(properties)))
             .instrument(tracing::trace_span!(
                 "sending the SetPersonProperties message"
             ))
@@ -366,7 +380,7 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "debug", skip_all, fields(?group_name))]
     pub async fn add_group(
         &self,
         group_name: impl Into<String> + std::fmt::Debug,
@@ -374,10 +388,13 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::AddGroup {
-                group_name: group_name.into(),
-                group_member_id: group_member_id.into(),
-            })
+            .send((
+                Span::current(),
+                RawSignal::AddGroup {
+                    group_name: group_name.into(),
+                    group_member_id: group_member_id.into(),
+                },
+            ))
             .instrument(tracing::trace_span!("sending the AddGroup message"))
             .await
         {
@@ -389,11 +406,11 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "debug", skip_all)]
     pub async fn alias(&self, alias: impl Into<String> + std::fmt::Debug) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Alias(alias.into()))
+            .send((Span::current(), RawSignal::Alias(alias.into())))
             .instrument(tracing::trace_span!("sending the Alias message"))
             .await
         {
@@ -405,11 +422,11 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub async fn reset(&self) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Reset)
+            .send((Span::current(), RawSignal::Reset))
             .instrument(tracing::trace_span!("sending the Reset message"))
             .await
         {
@@ -421,12 +438,12 @@ impl Recorder {
             .await;
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self), ret(level = tracing::Level::TRACE)))]
+    #[tracing::instrument(skip(self), ret(level = tracing::Level::TRACE))]
     async fn get_session_properties(&self) -> Result<Map, FullDuplexError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         self.outgoing
-            .send(RawSignal::GetSessionProperties { tx })
+            .send((Span::current(), RawSignal::GetSessionProperties { tx }))
             .instrument(tracing::trace_span!(
                 "sending the GetSessionProperties message"
             ))
@@ -438,14 +455,18 @@ impl Recorder {
             .await?)
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(level = "trace", skip_all)]
     pub async fn flush_now(&self) {
-        if let Err(e) = self.outgoing.send(RawSignal::FlushNow).await {
+        if let Err(e) = self
+            .outgoing
+            .send((Span::none(), RawSignal::FlushNow))
+            .await
+        {
             tracing::error!(error = ?e, "Failed to enqueue a FlushNow message");
         }
     }
 
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     pub(crate) async fn trigger_configuration_refresh(&self) {
         if !self.auto_refresh_config {
             tracing::trace!("Not refreshing configuration because it is paused");
@@ -465,7 +486,10 @@ impl Recorder {
 
         if let Err(e) = self
             .to_configuration_proxy
-            .send(ConfigurationProxySignal::CheckInNow(session_properties, tx))
+            .send((
+                Span::current(),
+                ConfigurationProxySignal::CheckInNow(session_properties, tx),
+            ))
             .instrument(tracing::debug_span!("request immediate check-in"))
             .await
         {
@@ -486,7 +510,10 @@ impl Recorder {
 
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::UpdateFeatureConfiguration(config, feats))
+            .send((
+                Span::none(),
+                RawSignal::UpdateFeatureConfiguration(config, feats),
+            ))
             .instrument(tracing::debug_span!("forward feature facts"))
             .await
         {

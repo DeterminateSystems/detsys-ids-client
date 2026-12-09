@@ -4,7 +4,7 @@ use crate::system_snapshot::{SystemSnapshot, SystemSnapshotter};
 pub struct Generic {}
 
 impl SystemSnapshotter for Generic {
-    #[cfg_attr(feature = "tracing-instrument", tracing::instrument(skip(self)))]
+    #[tracing::instrument(skip(self))]
     async fn snapshot(&self) -> SystemSnapshot {
         SystemSnapshot::default()
     }
