@@ -1,0 +1,12 @@
+[workspace]
+pr_name = "Release v{{ version }}"
+
+# Each pull request puts its entries under `## Unreleased` in CHANGELOG.md by hand.
+# The release pull request only puts the new version's heading under it,
+# so the Unreleased entries become the new version's entries.
+# It makes no entries from the commit messages.
+[changelog]
+trim = false
+body = """
+## {{ version }}
+"""
