@@ -76,6 +76,11 @@
               check.check-editorconfig
               check.check-clippy
               libiconv
+              jq
+
+              # The release workflow runs release-plz, which runs cargo-semver-checks.
+              cargo-semver-checks
+              release-plz
             ];
           };
         });
