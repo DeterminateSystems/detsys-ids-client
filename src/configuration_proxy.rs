@@ -221,6 +221,8 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
         Ok(())
     }
 
+    /// The periodic check-in has no caller, so it is its own trace.
+    #[tracing::instrument(skip_all, parent = None)]
     async fn check_in_now(&self) -> Result<(), ConfigurationProxyError> {
         let session_properties = {
             let (tx, rx) = tokio::sync::oneshot::channel();
