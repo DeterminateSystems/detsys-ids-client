@@ -1,17 +1,121 @@
-name: Publish to crates.io
+name: Release
+
+# release-plz releases each version in Cargo.toml that has no tag and is not on crates.io.
+# It publishes the crate first, and only then makes the v<version> tag and the GitHub release.
+# A failed release leaves no tag behind, so there is no tag to delete or move.
+#
+# It also keeps a "Release v<next>" pull request open, which raises the version.
+# Merging that pull request comes back here as a release.
+#
+# The crates.io trusted publisher names this file (publish.yml) and the `production` environment.
+# Do not rename either without a change to the trusted publisher on crates.io.
 on:
   push:
-    tags: ["v*"] # Triggers when pushing tags starting with 'v'
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  publish:
-    runs-on: ubuntu-latest
-    environment: production # Optional: for enhanced security
+  # No concurrency group: a newer run must not cancel a release that waits.
+  Release:
+    # A manual run on a different branch must not publish.
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: UbuntuLatest32Cores128G
+
+    environment: production
+
     permissions:
-      id-token: write # Required for OIDC token exchange
+      contents: write # To make the tag and the GitHub release.
+      pull-requests: read # To find the pull requests for the release notes.
+      id-token: write # To trade for a crates.io token, and for FlakeHub Cache.
+      actions: write # To start CI on the new tag.
+
+    defaults:
+      run:
+        shell: nix develop --command bash -e {0}
+
     steps:
       - uses: actions/checkout@v7
-      - uses: rust-lang/crates-io-auth-action@v1
-        id: auth
-      - run: cargo publish
+        with:
+          fetch-depth: 0 # A shallow clone has no tags.
+          persist-credentials: false
+
+      - uses: DeterminateSystems/determinate-nix-action@main
+      - uses: DeterminateSystems/flakehub-cache-action@main
+
+      # With no CARGO_REGISTRY_TOKEN, release-plz uses trusted publishing.
+      - name: Release
+        id: release
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          GIT_TOKEN: ${{ github.token }}
+        run: |
+          # Not piped, so a release-plz failure fails the step.
+          release-plz release --output json > "$RUNNER_TEMP/release.json"
+          cat "$RUNNER_TEMP/release.json"
+          tag="$(tail -n 1 "$RUNNER_TEMP/release.json" | jq -r '.releases[0].tag // empty')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # A tag that `GITHUB_TOKEN` pushes does not start a workflow,
+      # so CI does not publish the tagged release to FlakeHub by itself.
+      # A `workflow_dispatch` is the exception.
+      - name: Start CI on ${{ steps.release.outputs.tag }}
+        if: steps.release.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+
+  # After the Release job, so a release that just merged is on crates.io
+  # before the next release pull request is made.
+  ReleasePR:
+    needs: Release
+
+    runs-on: UbuntuLatest32Cores128G
+
+    concurrency:
+      group: release-pr
+      cancel-in-progress: false
+
+    permissions:
+      contents: write # To push the release branch.
+      pull-requests: write # To open the pull request.
+      actions: write # To start CI on the pull request.
+      id-token: write # For FlakeHub Cache.
+
+    defaults:
+      run:
+        shell: nix develop --command bash -e {0}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # For the commits and tags since the last release.
+          persist-credentials: false
+
+      - uses: DeterminateSystems/determinate-nix-action@main
+      - uses: DeterminateSystems/flakehub-cache-action@main
+
+      - name: Open or update the release pull request
+        id: pr
+        env:
+          GIT_TOKEN: ${{ github.token }}
+        run: |
+          # Not piped, so a release-plz failure fails the step.
+          release-plz release-pr --output json > "$RUNNER_TEMP/release-pr.json"
+          cat "$RUNNER_TEMP/release-pr.json"
+          branch="$(tail -n 1 "$RUNNER_TEMP/release-pr.json" | jq -r '.prs[0].head_branch // empty')"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      # A push from `GITHUB_TOKEN` does not start a workflow, so the pull request gets no CI by itself.
+      # A `workflow_dispatch` is the exception.
+      - name: Start CI on ${{ steps.pr.outputs.branch }}
+        if: steps.pr.outputs.branch != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
