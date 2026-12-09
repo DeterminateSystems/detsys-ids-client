@@ -163,7 +163,8 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
         self.checkin.as_ref()
     }
 
-    #[tracing::instrument(skip(self))]
+    // The collator stops when it fails to handle a signal, so log the error.
+    #[tracing::instrument(skip(self), err(level = tracing::Level::DEBUG))]
     pub(crate) async fn execute(mut self) -> Result<(), SnapshotError> {
         while let Some((span, signal)) = self
             .incoming
