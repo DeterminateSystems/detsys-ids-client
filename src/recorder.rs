@@ -1,6 +1,6 @@
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot::channel as oneshot;
-use tracing::Instrument;
+use tracing::{Instrument, Span};
 
 use crate::checkin::{Checkin, Feature};
 use crate::collator::FeatureFacts;
@@ -83,7 +83,7 @@ pub enum RecorderError {
 }
 
 pub struct Recorder {
-    outgoing: Sender<RawSignal>,
+    outgoing: Sender<(Span, RawSignal)>,
     auto_refresh_config: bool,
     to_configuration_proxy: Sender<ConfigurationProxySignal>,
 }
@@ -107,7 +107,7 @@ impl std::fmt::Debug for Recorder {
 impl Recorder {
     #[tracing::instrument(skip_all)]
     pub(crate) fn new(
-        snapshotter_tx: Sender<RawSignal>,
+        snapshotter_tx: Sender<(Span, RawSignal)>,
         to_configuration_proxy: Sender<ConfigurationProxySignal>,
     ) -> Self {
         Self {
@@ -297,10 +297,13 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Fact {
-                key: key.into(),
-                value,
-            })
+            .send((
+                Span::current(),
+                RawSignal::Fact {
+                    key: key.into(),
+                    value,
+                },
+            ))
             .await
         {
             tracing::error!(error = ?e, "Failed to enqueue a fact");
@@ -315,10 +318,13 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Event {
-                event_name: event.into(),
-                properties,
-            })
+            .send((
+                Span::current(),
+                RawSignal::Event {
+                    event_name: event.into(),
+                    properties,
+                },
+            ))
             .instrument(tracing::trace_span!("recording the event"))
             .await
         {
@@ -336,7 +342,7 @@ impl Recorder {
     pub async fn identify_with_properties(&self, new: DistinctId, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Identify(new, properties))
+            .send((Span::current(), RawSignal::Identify(new, properties)))
             .instrument(tracing::trace_span!("sending the Identify message"))
             .await
         {
@@ -352,7 +358,7 @@ impl Recorder {
     pub async fn set_person_properties(&self, properties: IdentifyProperties) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::SetPersonProperties(properties))
+            .send((Span::current(), RawSignal::SetPersonProperties(properties)))
             .instrument(tracing::trace_span!(
                 "sending the SetPersonProperties message"
             ))
@@ -374,10 +380,13 @@ impl Recorder {
     ) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::AddGroup {
-                group_name: group_name.into(),
-                group_member_id: group_member_id.into(),
-            })
+            .send((
+                Span::current(),
+                RawSignal::AddGroup {
+                    group_name: group_name.into(),
+                    group_member_id: group_member_id.into(),
+                },
+            ))
             .instrument(tracing::trace_span!("sending the AddGroup message"))
             .await
         {
@@ -393,7 +402,7 @@ impl Recorder {
     pub async fn alias(&self, alias: impl Into<String> + std::fmt::Debug) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Alias(alias.into()))
+            .send((Span::current(), RawSignal::Alias(alias.into())))
             .instrument(tracing::trace_span!("sending the Alias message"))
             .await
         {
@@ -409,7 +418,7 @@ impl Recorder {
     pub async fn reset(&self) {
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::Reset)
+            .send((Span::current(), RawSignal::Reset))
             .instrument(tracing::trace_span!("sending the Reset message"))
             .await
         {
@@ -426,7 +435,7 @@ impl Recorder {
         let (tx, rx) = tokio::sync::oneshot::channel();
 
         self.outgoing
-            .send(RawSignal::GetSessionProperties { tx })
+            .send((Span::current(), RawSignal::GetSessionProperties { tx }))
             .instrument(tracing::trace_span!(
                 "sending the GetSessionProperties message"
             ))
@@ -440,7 +449,11 @@ impl Recorder {
 
     #[tracing::instrument(skip(self))]
     pub async fn flush_now(&self) {
-        if let Err(e) = self.outgoing.send(RawSignal::FlushNow).await {
+        if let Err(e) = self
+            .outgoing
+            .send((Span::current(), RawSignal::FlushNow))
+            .await
+        {
             tracing::error!(error = ?e, "Failed to enqueue a FlushNow message");
         }
     }
@@ -486,7 +499,10 @@ impl Recorder {
 
         if let Err(e) = self
             .outgoing
-            .send(RawSignal::UpdateFeatureConfiguration(config, feats))
+            .send((
+                Span::current(),
+                RawSignal::UpdateFeatureConfiguration(config, feats),
+            ))
             .instrument(tracing::debug_span!("forward feature facts"))
             .await
         {

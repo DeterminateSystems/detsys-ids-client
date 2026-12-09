@@ -6,7 +6,7 @@ use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::Sender as OneshotSender;
-use tracing::Instrument;
+use tracing::{Instrument, Span};
 
 use crate::checkin::CheckinDiff;
 use crate::recorder::RawSignal;
@@ -41,7 +41,7 @@ pub(crate) enum ConfigurationProxyError {
     Reply(String),
 
     #[error(transparent)]
-    CollatorSendError(#[from] mpsc::error::SendError<RawSignal>),
+    CollatorSendError(#[from] mpsc::error::SendError<(Span, RawSignal)>),
 
     #[error(transparent)]
     CollatorRecvError(#[from] tokio::sync::oneshot::error::RecvError),
@@ -54,7 +54,7 @@ pub(crate) struct ConfigurationProxy<T: crate::transport::Transport> {
     checkin: RwLock<Option<Checkin>>,
     transport: T,
     incoming: Option<mpsc::Receiver<ConfigurationProxySignal>>,
-    collator: mpsc::Sender<crate::recorder::RawSignal>,
+    collator: mpsc::Sender<(Span, RawSignal)>,
     change_notifier: broadcast::Sender<()>,
 }
 
@@ -62,7 +62,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
     pub(crate) fn new(
         transport: T,
         incoming: mpsc::Receiver<ConfigurationProxySignal>,
-        collator: mpsc::Sender<crate::recorder::RawSignal>,
+        collator: mpsc::Sender<(Span, RawSignal)>,
     ) -> Self {
         Self {
             checkin: None.into(),
@@ -213,7 +213,7 @@ impl<T: crate::transport::Transport> ConfigurationProxy<T> {
             let (tx, rx) = tokio::sync::oneshot::channel();
 
             self.collator
-                .send(crate::recorder::RawSignal::GetSessionProperties { tx })
+                .send((Span::current(), RawSignal::GetSessionProperties { tx }))
                 .instrument(tracing::trace_span!(
                     "sending the GetSessionProperties message"
                 ))

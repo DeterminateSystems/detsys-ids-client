@@ -1,7 +1,7 @@
 use thiserror::Error;
 use tokio::sync::mpsc::{Receiver, Sender};
 use tokio::sync::oneshot::Sender as OneshotSender;
-use tracing::Instrument;
+use tracing::{Instrument, Span};
 
 use crate::checkin::Checkin;
 use crate::ds_correlation::Correlation;
@@ -75,7 +75,7 @@ pub(crate) struct Collator<F: crate::system_snapshot::SystemSnapshotter, P: crat
 {
     system_snapshotter: F,
     storage: P,
-    incoming: Receiver<RawSignal>,
+    incoming: Receiver<(Span, RawSignal)>,
     outgoing: Sender<CollatedSignal>,
     session_id: String,
     anon_distinct_id: AnonymousDistinctId,
@@ -91,7 +91,7 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
     pub(crate) async fn new(
         system_snapshotter: F,
         storage: P,
-        incoming: Receiver<RawSignal>,
+        incoming: Receiver<(Span, RawSignal)>,
         outgoing: Sender<CollatedSignal>,
         anonymous_distinct_id: Option<AnonymousDistinctId>,
         distinct_id: Option<DistinctId>,
@@ -165,34 +165,51 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
 
     #[tracing::instrument(skip(self))]
     pub(crate) async fn execute(mut self) -> Result<(), SnapshotError> {
-        while let Some(signal) = self
+        while let Some((span, signal)) = self
             .incoming
             .recv()
             .instrument(tracing::trace_span!("waiting for RawSignal messages"))
             .await
         {
+            // When the sender waits for the work, do it in the sender's span.
+            // When the sender does not wait, do it in a new root span that links to the sender's span,
+            // so the sender's span does not stay open until the work is done.
             match signal {
                 RawSignal::GetSessionProperties { tx } => {
-                    self.handle_message_get_session_properties(tx).await?;
+                    self.handle_message_get_session_properties(tx)
+                        .instrument(span)
+                        .await?;
                 }
                 RawSignal::Fact { key, value } => {
-                    self.handle_message_fact(key, value);
+                    let root = tracing::debug_span!(parent: None, "fact");
+                    root.follows_from(&span);
+                    root.in_scope(|| self.handle_message_fact(key, value));
                 }
                 RawSignal::UpdateFeatureConfiguration(checkin, featurefacts) => {
+                    let root = tracing::debug_span!(parent: None, "feature configuration");
+                    root.follows_from(&span);
                     self.handle_message_update_feature_configuration(checkin, featurefacts)
+                        .instrument(root)
                         .await;
                 }
                 RawSignal::Event {
                     event_name,
                     properties,
                 } => {
-                    self.handle_message_event(event_name, properties).await?;
+                    let root = tracing::debug_span!(parent: None, "event");
+                    root.follows_from(&span);
+                    self.handle_message_event(event_name, properties)
+                        .instrument(root)
+                        .await?;
                 }
                 RawSignal::Identify(new, properties) => {
-                    self.handle_message_identify(new, properties).await?;
+                    self.handle_message_identify(new, properties)
+                        .instrument(span)
+                        .await?;
                 }
                 RawSignal::SetPersonProperties(properties) => {
                     self.handle_message_set_person_properties(properties)
+                        .instrument(span)
                         .await?;
                 }
                 RawSignal::AddGroup {
@@ -200,16 +217,19 @@ impl<F: crate::system_snapshot::SystemSnapshotter, P: crate::storage::Storage> C
                     group_member_id,
                 } => {
                     self.handle_message_add_group(group_name, group_member_id)
+                        .instrument(span)
                         .await?;
                 }
                 RawSignal::Alias(alias) => {
-                    self.handle_message_alias(alias).await?;
+                    self.handle_message_alias(alias).instrument(span).await?;
                 }
                 RawSignal::Reset => {
-                    self.handle_message_reset().await?;
+                    self.handle_message_reset().instrument(span).await?;
                 }
                 RawSignal::FlushNow => {
-                    self.handle_message_flush_now().await?;
+                    let root = tracing::debug_span!(parent: None, "flush now");
+                    root.follows_from(&span);
+                    self.handle_message_flush_now().instrument(root).await?;
                 }
             }
         }
